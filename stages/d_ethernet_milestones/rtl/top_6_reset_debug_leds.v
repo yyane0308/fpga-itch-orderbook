@@ -1,0 +1,211 @@
+// 乙太網路行情系統：MoldUDP64/ITCH 進 → order book → BBO 變動以 UDP 送出
+// 收到 System Event "O"（新交易日）時，order book、BBO 序號、雜湊全部重置
+// 除錯版：LED3–0 = 收到的 S 訊息數，LED7–4 = up_clear 觸發次數
+module top (
+    input  wire        CLK100MHZ,
+
+    output wire        ETH_REFCLK,
+    output wire        ETH_RSTN,
+    input  wire        ETH_CRSDV,
+    input  wire [1:0]  ETH_RXD,
+    output wire        ETH_TXEN,
+    output wire [1:0]  ETH_TXD,
+
+    output reg  [6:0]  SEG,
+    output wire        DP,
+    output reg  [7:0]  AN,
+    output wire [15:0] LED
+);
+    localparam [31:0] BASE   = 32'd950000;
+    localparam [47:0] PC_MAC = 48'h00_11_22_33_44_55;
+    localparam [31:0] PC_IP  = {8'd192, 8'd168, 8'd1, 8'd111};
+
+    // ---------- 50 MHz 時脈與 PHY ----------
+    wire clk50, locked;
+    clk_wiz_0 u_clk (.clk_in1(CLK100MHZ), .clk_out1(clk50), .locked(locked));
+
+    ODDR #(.DDR_CLK_EDGE("OPPOSITE_EDGE"), .INIT(1'b0), .SRTYPE("SYNC")) u_refclk (
+        .Q(ETH_REFCLK), .C(clk50), .CE(1'b1), .D1(1'b1), .D2(1'b0), .R(1'b0), .S(1'b0)
+    );
+
+    reg [20:0] rst_cnt = 21'd0;
+    reg        rstn    = 1'b0;
+    always @(posedge clk50) begin
+        if (!locked) begin
+            rst_cnt <= 21'd0;
+            rstn    <= 1'b0;
+        end else if (!rst_cnt[20]) begin
+            rst_cnt <= rst_cnt + 1'b1;
+        end else begin
+            rstn    <= 1'b1;
+        end
+    end
+    assign ETH_RSTN = rstn;
+
+    reg       crs_r = 1'b0;
+    reg [1:0] rxd_r = 2'd0;
+    always @(posedge clk50) begin
+        crs_r <= ETH_CRSDV;
+        rxd_r <= ETH_RXD;
+    end
+
+    // ==================== 接收 ====================
+    wire [7:0] data;
+    wire       valid, sof, eof;
+    rmii_rx u_rx (.clk(clk50), .crs_dv(crs_r), .rxd(rxd_r),
+                  .data(data), .valid(valid), .sof(sof), .eof(eof));
+
+    wire [7:0]  pay_data;
+    wire        pay_valid, pay_first, pkt_good, pkt_bad;
+    wire [15:0] good_count, bad_count, total_count;
+    udp_rx u_udp (.clk(clk50), .data(data), .valid(valid), .sof(sof), .eof(eof),
+                  .pay_data(pay_data), .pay_valid(pay_valid), .pay_first(pay_first),
+                  .pkt_good(pkt_good), .pkt_bad(pkt_bad),
+                  .good_count(good_count), .bad_count(bad_count), .total_count(total_count));
+
+    wire        m_valid;
+    wire [7:0]  m_type, m_side;
+    wire [63:0] m_ref, next_seq;
+    wire [31:0] m_shares, m_price;
+    wire [15:0] msg_count, len_err, gap_count;
+    mold_itch_rx u_mold (.clk(clk50), .pay_data(pay_data), .pay_valid(pay_valid), .pay_first(pay_first),
+                         .m_valid(m_valid), .m_type(m_type), .m_ref(m_ref), .m_side(m_side),
+                         .m_shares(m_shares), .m_price(m_price),
+                         .msg_count(msg_count), .len_err(len_err), .gap_count(gap_count),
+                         .next_seq(next_seq));
+
+    // ==================== order book → BBO ====================
+    wire        up_valid, up_side, up_clear;
+    wire [9:0]  up_lvl;
+    wire [31:0] up_qty;
+    book_core #(.BASE(BASE)) u_book (
+        .clk(clk50), .in_valid(m_valid), .in_type(m_type), .in_ref(m_ref),
+        .in_side(m_side), .in_shares(m_shares), .in_price(m_price),
+        .up_valid(up_valid), .up_side(up_side), .up_lvl(up_lvl), .up_qty(up_qty),
+        .up_clear(up_clear)
+    );
+
+    wire        bbo_valid, has_bid, has_ask;
+    wire [9:0]  bid_lvl, ask_lvl;
+    wire [31:0] bid_qty, ask_qty;
+    bbo_tracker u_bbo (.clk(clk50), .up_valid(up_valid), .up_side(up_side), .up_lvl(up_lvl),
+                       .up_qty(up_qty), .up_clear(up_clear),
+                       .bbo_valid(bbo_valid),
+                       .has_bid(has_bid), .bid_lvl(bid_lvl), .bid_qty(bid_qty),
+                       .has_ask(has_ask), .ask_lvl(ask_lvl), .ask_qty(ask_qty));
+
+    wire [31:0] hash;
+    bbo_hash u_hash (.clk(clk50), .clear(up_clear), .bbo_valid(bbo_valid),
+                     .has_bid(has_bid), .bid_lvl(bid_lvl), .bid_qty(bid_qty),
+                     .has_ask(has_ask), .ask_lvl(ask_lvl), .ask_qty(ask_qty),
+                     .crc(hash));
+
+    // ==================== BBO 變動偵測 + 合併 ====================
+    wire [31:0] bid_px = has_bid ? BASE + {22'd0, bid_lvl} * 32'd100 : 32'd0;
+    wire [31:0] ask_px = has_ask ? BASE + {22'd0, ask_lvl} * 32'd100 : 32'd0;
+
+    reg  [31:0]  seq     = 32'd0;
+    reg  [31:0]  last_bp = 32'd0, last_bq = 32'd0, last_ap = 32'd0, last_aq = 32'd0;
+    reg          pend      = 1'b0;
+    reg  [159:0] pend_data = 160'd0;
+    reg  [15:0]  conflated = 16'd0;
+    reg  [15:0]  tx_count  = 16'd0;
+    wire         tx_ready;
+
+    wire changed = (bid_px != last_bp) || (bid_qty != last_bq) ||
+                   (ask_px != last_ap) || (ask_qty != last_aq);
+
+    always @(posedge clk50) begin
+        if (pend && tx_ready) begin
+            pend     <= 1'b0;
+            tx_count <= tx_count + 1'b1;
+        end
+
+        if (up_clear) begin
+            seq     <= 32'd0;
+            last_bp <= 32'd0;  last_bq <= 32'd0;
+            last_ap <= 32'd0;  last_aq <= 32'd0;
+        end else if (bbo_valid) begin
+            seq <= seq + 1'b1;
+            if (changed) begin
+                last_bp <= bid_px;  last_bq <= bid_qty;
+                last_ap <= ask_px;  last_aq <= ask_qty;
+                if (pend && !tx_ready) conflated <= conflated + 1'b1;
+                pend      <= 1'b1;
+                pend_data <= {seq + 32'd1, bid_px, bid_qty, ask_px, ask_qty};
+            end
+        end
+    end
+
+    reg [7:0] chk;
+    integer   ci;
+    always @(*) begin
+        chk = 8'd0;
+        for (ci = 0; ci < 20; ci = ci + 1)
+            chk = chk ^ pend_data[8*ci +: 8];
+    end
+
+    // ==================== 傳送 ====================
+    wire       txen;
+    wire [1:0] txd;
+    udp_tx #(.DST_MAC(PC_MAC), .DST_IP(PC_IP)) u_tx (
+        .clk(clk50), .s_valid(pend), .s_ready(tx_ready),
+        .payload({8'h5B, pend_data, chk}),
+        .txen(txen), .txd(txd)
+    );
+
+    reg       txen_n = 1'b0;
+    reg [1:0] txd_n  = 2'b00;
+    always @(negedge clk50) begin
+        txen_n <= txen;
+        txd_n  <= txd;
+    end
+    assign ETH_TXEN = txen_n;
+    assign ETH_TXD  = txd_n;
+
+    // ==================== 除錯計數器 ====================
+    reg [3:0] s_seen   = 4'd0;      // ① mold_itch_rx 輸出的 S 訊息
+    reg [3:0] clr_seen = 4'd0;      // ② book_core 產生的 up_clear
+    always @(posedge clk50) begin
+        if (m_valid && m_type == "S") s_seen   <= s_seen + 1'b1;
+        if (up_clear)                 clr_seen <= clr_seen + 1'b1;
+    end
+
+    // ==================== 七段顯示器：BBO 雜湊 ====================
+    wire [31:0] shown = ~hash;
+    reg  [18:0] refresh = 19'd0;
+    always @(posedge clk50) refresh <= refresh + 1'b1;
+    wire [2:0] idx = refresh[18:16];
+
+    reg [3:0] nib;
+    always @(*) begin
+        AN      = 8'hFF;
+        AN[idx] = 1'b0;
+        nib     = shown[4*idx +: 4];
+    end
+
+    always @(*) begin
+        case (nib)
+            4'h0: SEG = 7'b1000000;
+            4'h1: SEG = 7'b1111001;
+            4'h2: SEG = 7'b0100100;
+            4'h3: SEG = 7'b0110000;
+            4'h4: SEG = 7'b0011001;
+            4'h5: SEG = 7'b0010010;
+            4'h6: SEG = 7'b0000010;
+            4'h7: SEG = 7'b1111000;
+            4'h8: SEG = 7'b0000000;
+            4'h9: SEG = 7'b0010000;
+            4'hA: SEG = 7'b0001000;
+            4'hB: SEG = 7'b0000011;
+            4'hC: SEG = 7'b1000110;
+            4'hD: SEG = 7'b0100001;
+            4'hE: SEG = 7'b0000110;
+            default: SEG = 7'b0001110;
+        endcase
+    end
+    assign DP = 1'b1;
+
+    // 除錯版 LED：LED15–8 = 送出的 BBO 封包數，LED7–4 = up_clear 次數，LED3–0 = S 訊息數
+    assign LED = {tx_count[7:0], clr_seen, s_seen};
+endmodule

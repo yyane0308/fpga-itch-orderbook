@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.pyc
+
+# 模擬產物（cocotb / Icarus）
+sim_build/
+sim/build/
+results.xml
+*.vvp
+*.vcd
+*.fst
+
+# 可由腳本重新產生的測資
+*.mem
+*.bin
+
+# C 對照組的編譯產物
+sw/c/book_bench
+sw/c/udp_book
+
+# Vivado：只放原始碼，專案用 scripts/build.tcl 重建
+vivado/
+*.xpr
+*.cache/
+*.runs/
+*.sim/
+*.gen/
+*.hw/
+*.ip_user_files/
+*.srcs/
+.Xil/
+*.jou
+*.log
+*.str
+*.bit
+*.ltx
+*.dcp
+
+# 從 Windows 複製過來、還沒分類的檔案
+incoming/
+
+# 學習計畫的原始 PDF（含個人資訊，只留在本機；內容見 docs/learning-plan.md）
+docs/learning-plan.pdf
