@@ -29,7 +29,7 @@
 
 | 里程碑 | 其他模組 | XDC | Python |
 |---|---|---|---|
-| 1 | `rtl/eth/rmii_rx.v`、`sim/support/eth_frame_check.v` | `xdc/top_1_frame_check.xdc`（時脈、PHY、LED） | `py/send_udp_2_router_100pkts.py` |
+| 1 | `rtl/eth/rmii_rx.v`、`sim/support/eth_frame_check.v` | `xdc/top_1_frame_check.xdc`（時脈、PHY、LED） | `py/send_udp_2_100pkts.py` |
 | 2 | `rmii_rx`、`rtl/eth/udp_rx.v`、`sim/support/payload_crc.v` | `xdc/top_2_udp_rx_7seg.xdc`（加七段） | `sw/python/send_udp.py` |
 | 3 | 加 `rtl/mold_itch_rx_1_no_reset.v`、`rtl/bbo_hash_1_no_clear.v`，以及階段 C 的 `book_core.v`、`bbo_tracker.v`（`stages/c_orderbook_uart/rtl/`） | 同上 | `sw/python/send_mold.py` |
 | 4 | 同 3，加 `rtl/eth/udp_tx.v` | 同上 | `py/verify_eth_1_no_reset.py` |
@@ -42,7 +42,7 @@
 
 - `mold_itch_rx_1_no_reset.v`：沒有 Session 判斷，也不認得 S 訊息。`bbo_hash_1_no_clear.v`：沒有 `clear` 輸入。
 - `bbo_tracker_2_up_clear.v`：`up_clear` 直接清點陣圖；最終版多了 `clr_r` 那一拍與 `max_fanout`。檔名的「2」是相對於階段 C 的第一版。
-- `py/send_udp_1_direct_192.168.50.2.py`：最初「PC 與板子直連、各設靜態 IP」方案的腳本，實際沒有用到。
+- `py/send_udp_1_direct.py`：最初「PC 與板子直連、各設靜態 IP」方案的腳本，實際沒有用到。
 - `sw/python/verify_eth.py` 是最後的版本，比步驟 5 當時多了「目標 IP 可由命令列指定」。
 - `send_mold.py` 固定 Session、固定種子、不送 S 訊息；對有重置功能的版本仍可使用，但每次都要重新燒錄才對得上雜湊。
 - 各里程碑的 LED 定義不同，以各檔案最後的 `assign LED` 為準。

@@ -1,5 +1,7 @@
 # FPGA 行情處理：從點亮 LED 到乙太網路 ITCH order book
 
+> **English summary.** A learning project on a Digilent Nexys A7-100T (Artix-7), written in Verilog: MoldUDP64 / ITCH 5.0 market data comes in over 100 Mbps Ethernet, the FPGA maintains an order book and sends a UDP report whenever the best bid/offer changes. Last byte in to TXEN out is a fixed 12 clock cycles at 50 MHz (240 ns); the same book in C over Linux sockets has a 3.83 μs median with busy polling. Every module is checked against a Python reference model (`sim/run.sh` runs all testbenches under Icarus Verilog). Documentation and code comments are in Traditional Chinese.
+
 在 Digilent Nexys A7-100T（Artix-7）上，用 Verilog 從零做出一條完整的行情處理路徑：
 
 **電腦用 UDP 送 Nasdaq 格式的行情（MoldUDP64 + ITCH 5.0）→ FPGA 解析、維護 order book、找出最佳買賣價 → 最佳價一變動就用 UDP 回報。**
@@ -10,15 +12,22 @@
 
 ## 系統
 
+```mermaid
+flowchart LR
+    PC1["PC<br/>MoldUDP64 + ITCH 5.0"] -->|"UDP / 100 Mbps RMII"| RX["rmii_rx<br/>dibit → byte"]
+    RX --> UDP["udp_rx<br/>標頭檢查、CRC32"]
+    UDP -->|"cut-through"| MOLD["mold_itch_rx<br/>2 個時脈"]
+    UDP -.-> SAF["saf_buffer<br/>store-and-forward（SW1）"]
+    SAF -.-> MOLD
+    MOLD --> BOOK["book_core<br/>3 個時脈"]
+    BOOK --> BBO["bbo_tracker<br/>4 個時脈"]
+    BBO --> TOP["top：變動偵測、合併<br/>1 個時脈"]
+    BBO --> HASH["bbo_hash → 七段顯示器"]
+    TOP --> TX["udp_tx<br/>2 個時脈"]
+    TX -->|"UDP"| PC2["PC<br/>BBO 回報"]
 ```
-            100 Mbps RMII（LAN8720A）                                            50 MHz 單一時脈
- PC ──UDP──► rmii_rx ─► udp_rx ─┬──────────────► mold_itch_rx ─► book_core ─► bbo_tracker ─► 變動偵測 ─► udp_tx ──UDP──► PC
- MoldUDP64   dibit→byte  標頭檢查  │ cut-through    MoldUDP64      委託單表      點陣圖 +       + 合併       組封包
- + ITCH 5.0  前導碼/SFD  CRC32    │                + ITCH 解析    買賣價位表    兩層優先編碼器  + 延遲計數   IP checksum
-                                 └► saf_buffer ─►  (2 個時脈)     (3 個時脈)    (4 個時脈)     (1 個時脈)   合成時算好
-                                    store-and-forward（SW1）                        │                      (2 個時脈)
-                                                                                    └► bbo_hash ─► 七段顯示器
-```
+
+整個設計跑在同一個 50 MHz 時脈（RMII 的參考時脈），PHY 是板上的 LAN8720A。
 
 | 模組 | 做什麼 |
 |---|---|

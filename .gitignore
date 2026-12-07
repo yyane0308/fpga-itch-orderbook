@@ -36,8 +36,5 @@ vivado/
 *.ltx
 *.dcp
 
-# 從 Windows 複製過來、還沒分類的檔案
-incoming/
-
-# 學習計畫的原始 PDF（含個人資訊，只留在本機；內容見 docs/learning-plan.md）
+# 只留在本機的檔案
 docs/learning-plan.pdf
