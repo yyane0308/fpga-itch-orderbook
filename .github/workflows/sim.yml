@@ -1,0 +1,23 @@
+name: sim
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  icarus:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: Run all testbenches
+        run: sim/run.sh
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-logs
+          path: |
+            sim/build/**/*.log

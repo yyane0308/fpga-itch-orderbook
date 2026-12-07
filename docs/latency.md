@@ -1,5 +1,7 @@
 # 延遲量測與比較
 
+> [English version](latency.en.md)
+
 這份文件收集階段 E 的所有量測：FPGA 的 tick-to-trade 延遲、cut-through 與 store-and-forward 的差別、時序優化前後的餘裕，以及同樣的 order book 用 C 在 Linux 上跑的結果。
 
 系統時脈是 50 MHz（RMII 規定的參考時脈），1 個時脈 = 20 ns。設計說明見 [design.md](design.md)，重現步驟見 [setup.md](setup.md)。

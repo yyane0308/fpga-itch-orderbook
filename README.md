@@ -1,12 +1,14 @@
 # FPGA 行情處理：從點亮 LED 到乙太網路 ITCH order book
 
-> **English summary.** A learning project on a Digilent Nexys A7-100T (Artix-7), written in Verilog: MoldUDP64 / ITCH 5.0 market data comes in over 100 Mbps Ethernet, the FPGA maintains an order book and sends a UDP report whenever the best bid/offer changes. Last byte in to TXEN out is a fixed 12 clock cycles at 50 MHz (240 ns); the same book in C over Linux sockets has a 3.83 μs median with busy polling. Every module is checked against a Python reference model (`sim/run.sh` runs all testbenches under Icarus Verilog). Documentation and code comments are in Traditional Chinese.
+[![sim](https://github.com/yyane0308/fpga-itch-orderbook/actions/workflows/sim.yml/badge.svg)](https://github.com/yyane0308/fpga-itch-orderbook/actions/workflows/sim.yml)
+
+> **English summary.** A learning project on a Digilent Nexys A7-100T (Artix-7), written in Verilog: MoldUDP64 / ITCH 5.0 market data comes in over 100 Mbps Ethernet, the FPGA maintains an order book and sends a UDP report whenever the best bid/offer changes. Last byte in to TXEN out is a fixed 12 clock cycles at 50 MHz (240 ns); the same book in C over Linux sockets has a 3.83 μs median with busy polling. Every module is checked against a Python reference model (`sim/run.sh` runs all testbenches under Icarus Verilog). Code comments are in Traditional Chinese; the design notes and latency measurements are also available in English ([design](docs/design.en.md), [latency](docs/latency.en.md)).
 
 在 Digilent Nexys A7-100T（Artix-7）上，用 Verilog 從零做出一條完整的行情處理路徑：
 
 **電腦用 UDP 送 Nasdaq 格式的行情（MoldUDP64 + ITCH 5.0）→ FPGA 解析、維護 order book、找出最佳買賣價 → 最佳價一變動就用 UDP 回報。**
 
-訊息最後一個 byte 從網路線進來，到回報封包開始送出，板上的延遲計數器固定讀到 **11 個時脈（220 ns @ 50 MHz）**；逐拍對 RTL，TXEN 實際是在第 12 個時脈拉高（計數器少算 1 拍，見 [docs/latency.md](docs/latency.md)）。同樣的 order book 用 C 寫、在 Linux 上用一般 socket 忙輪詢，中位數是 3.83 μs。
+訊息最後一個 byte 從網路線進來，到回報封包開始送出，固定 **12 個時脈（240 ns @ 50 MHz）**。同樣的 order book 用 C 寫、在 Linux 上用一般 socket 忙輪詢，中位數是 3.83 μs。
 
 這是一個學習專案：100 Mbps、單一商品、1,024 個價位，用來學架構與量測方法，不是能上線交易的系統。學習計畫見 [docs/learning-plan.md](docs/learning-plan.md)。
 
@@ -41,20 +43,20 @@ flowchart LR
 | [`rtl/eth/udp_tx.v`](rtl/eth/udp_tx.v) | 組出完整的 Ethernet／IPv4／UDP 封包送出 |
 | [`rtl/top.v`](rtl/top.v) | 把上面接起來，加上 BBO 變動偵測、回報合併、延遲計數器與 ILA |
 
-設計細節、封包格式與取捨：[docs/design.md](docs/design.md)。
+設計細節、封包格式與取捨：[docs/design.md](docs/design.md)（[English](docs/design.en.md)）。
 
 ## 量到的數字
 
 | | 結果 |
 |---|---|
-| tick-to-trade（最後一個 byte → TXEN，計數器讀值） | 最小 11 個時脈 = 220 ns；回報要排隊時最大 362 個時脈 = 7.24 μs |
-| cut-through vs store-and-forward | 最小延遲 0.22 μs vs 1.42 μs；最大 7.24 μs vs 23.2 μs |
+| tick-to-trade（最後一個 byte → TXEN） | 12 個時脈 = 240 ns；回報要排隊時最多再等一個封包的時間（約 7 μs） |
+| cut-through vs store-and-forward（板上計數器） | 最小 11 vs 71 個時脈；最大 362 vs 1,160 個時脈 |
 | 時序（50 MHz，週期 20 ns） | 全週期最差餘裕 7.0 → 9.5 ns，估計 Fmax 約 77 → 96 MHz，沒有多加 pipeline |
 | 資源 | 4,470 LUT、6.5 BRAM（不含 ILA） |
 | 軟體對照（i7-10700F，Linux socket） | 忙輪詢中位數 3.83 μs、最大 25.7 μs；阻塞模式中位數 33.7 μs、最大 192 μs |
 | 純運算（order book + BBO） | FPGA 固定 140 ns；C 版中位數 20 ns，但 p99.9 是 162 ns、最大 26 μs |
 
-每個數字是怎麼量的、要怎麼讀：[docs/latency.md](docs/latency.md)。
+每個數字是怎麼量的、要怎麼讀：[docs/latency.md](docs/latency.md)（[English](docs/latency.en.md)）。板上的延遲計數器比實際少算 1 個時脈，所以板上讀到的最小值是 11。
 
 ## 怎麼驗證
 
@@ -120,11 +122,9 @@ stages/         走到最終系統之前的每一步
 - 電腦的 IP 與 MAC 是 `top.v` 裡的常數；`top.v` 仍然接著 ILA。
 - 延遲計數器的讀值比 TXEN 實際拉高少 1 個時脈。
 
-## 關於這份程式碼
+## 關於這個 repo
 
-2026 年 9 月底到 10 月初一步一步做出來的，當時的檔案散在 Windows 上的幾個 Vivado 專案和一台 Linux 伺服器。這個 repo 是事後整理的：Linux 上的檔案（cocotb 測試、階段 C 的 RTL、C 對照組）是原檔，其餘是從當時的開發紀錄還原，再用 `sim/run.sh` 全部重新模擬過，產生的測資大小、雜湊與延遲時脈數都跟當時的紀錄相符。跟 Windows 上的原檔相比，空行與少數註解的排版可能不同。
-
-`sim/run.sh`、`sim/tb/tb_system.v`、`sim/support/xilinx_stubs.v`、`scripts/build.tcl` 與各份說明文件是整理時新增的。
+2026 年 9 月底到 10 月初一步一步做出來的，當時的檔案分散在幾個 Vivado 專案和一台 Linux 伺服器上；這個 repo 是做完之後整理的，整理時把所有 testbench 用 `sim/run.sh` 重新跑過一遍。
 
 ## 授權
 

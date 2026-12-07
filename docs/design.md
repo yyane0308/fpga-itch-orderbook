@@ -1,5 +1,7 @@
 # 最終系統設計說明
 
+> [English version](design.en.md)
+
 本文說明頂層 `rtl/` 的乙太網路行情系統：MoldUDP64 / ITCH 5.0 行情經 100 Mbps RMII 進入 FPGA，更新硬體 order book，最佳買賣價（BBO）有變動時以 UDP 封包回報。板子是 Nexys A7-100T（PHY 為 LAN8720A），全部以 Verilog 撰寫。
 
 相關文件：延遲數據與軟體對照組 [latency.md](latency.md)；環境與上板步驟 [setup.md](setup.md)；演進與除錯紀錄 [stages/d_ethernet_milestones/README.md](../stages/d_ethernet_milestones/README.md)。
@@ -124,7 +126,7 @@
 - 問題：每次價位數量改變後，要在固定時間內找出「有量的最高買價位」與「有量的最低賣價位」。
 - 作法：買賣各一張 1,024 位元的點陣圖（暫存器），位元為 1 代表該價位有量。兩層優先編碼器：先把 1,024 位元分成 32 組、每組 OR 成 1 位元，找出最高（買）／最低（賣）的非零組；下一級再在那一組的 32 位元中找位置。數量另外存在兩張複製的 BRAM（`bid_q / ask_q`），用找到的價位編號讀出。
 - 沒有掛單的一邊，`has_*` = 0 且價位、數量輸出 0。
-- 清除：`up_clear` 先打一拍成為 `clr_r`（`max_fanout = 50`，讓 Vivado 自動複製暫存器）再清點陣圖，原因見 4.4。數量複製表不清，因為點陣圖清空後不會被讀到，重新有量時會先被寫入。
+- 清除：`up_clear` 先打一拍成為 `clr_r`（`max_fanout = 50`，讓 Vivado 自動複製暫存器）再清點陣圖，原因見 6.4。數量複製表不清，因為點陣圖清空後不會被讀到，重新有量時會先被寫入。
 
 ### 2.7 `rtl/book/bbo_hash.v`：BBO 雜湊
 
